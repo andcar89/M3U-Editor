@@ -289,6 +289,13 @@
     width: 20px; height: 20px; border-radius: 4px;
   }
   .group-move-up[data-disabled], .group-move-down[data-disabled] { opacity: 0.3; }
+  .group-delete {
+    display: flex; align-items: center; justify-content: center; flex-shrink: 0;
+    width: 20px; height: 20px; border-radius: 4px; color: var(--danger-icon); opacity: 0; cursor: pointer;
+    transition: opacity 0.1s ease;
+  }
+  .group-row:hover .group-delete, .group-delete:focus-visible { opacity: 1; }
+  .group-delete:hover { background: var(--error-bg); color: var(--error-text); }
   .group-dot { width: 5px; height: 5px; border-radius: 99px; background: var(--accent); flex-shrink: 0; }
   .group-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .group-count { font-size: 11px; color: var(--text-6); }
@@ -389,6 +396,7 @@
     .sidebar-backdrop.show { display: block; }
     .group-drag-handle { display: none; }
     .group-move-buttons { display: flex; }
+    .group-delete { opacity: 1; }
 
     .toolbar { padding: 8px 10px; gap: 6px; }
     .search-box { width: 100%; order: 1; }
@@ -708,6 +716,9 @@ http://example.com/disc
       "toast.changedScheme": "Changed {count} stream URL(s) to {scheme}",
       "toast.noSchemeChangeNeeded": "No stream URLs needed changing",
       "toast.removedChannels": "Removed {count} channel(s)",
+      "group.delete": "Delete group",
+      "confirm.deleteGroup": "Delete the group \"{group}\" and its {count} channel(s)? This cannot be undone.",
+      "toast.removedGroup": "Deleted group \"{group}\" ({count} channel(s))",
       "toast.appliedLogos": "Applied logos to {count} channel(s)",
       "toast.noLogosChecked": "No matches were checked",
       "toast.linkedEpg": "Linked EPG data for {count} channel(s)",
@@ -908,6 +919,9 @@ http://example.com/disc
       "toast.changedScheme": "{count} URL(s) de stream alterado(s) para {scheme}",
       "toast.noSchemeChangeNeeded": "Nenhum URL de stream precisava de alteração",
       "toast.removedChannels": "{count} canal(is) removido(s)",
+      "group.delete": "Eliminar grupo",
+      "confirm.deleteGroup": "Eliminar o grupo \"{group}\" e os seus {count} canal(is)? Esta ação não pode ser anulada.",
+      "toast.removedGroup": "Grupo \"{group}\" eliminado ({count} canal(is))",
       "toast.appliedLogos": "Logótipos aplicados a {count} canal(is)",
       "toast.noLogosChecked": "Nenhuma correspondência foi assinalada",
       "toast.linkedEpg": "Dados de EPG associados a {count} canal(is)",
@@ -2026,12 +2040,14 @@ http://example.com/disc
             <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
           </span>
         </span>
-        <span class="group-dot"></span><span class="group-name" title="${escapeHtml(g)}">${escapeHtml(g)}</span><span class="group-count mono">${count}</span></button>`);
+        <span class="group-dot"></span><span class="group-name" title="${escapeHtml(g)}">${escapeHtml(g)}</span><span class="group-count mono">${count}</span><span class="group-delete" role="button" tabindex="0" data-group="${escapeHtml(g)}" title="${t("group.delete")}">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>
+        </span></button>`);
     });
     el.innerHTML = rows.join("");
     el.querySelectorAll(".group-row").forEach((btn) => {
       btn.addEventListener("click", (e) => {
-        if (e.target.closest(".group-move-up, .group-move-down, .group-drag-handle")) return;
+        if (e.target.closest(".group-move-up, .group-move-down, .group-drag-handle, .group-delete")) return;
         activeGroup = btn.dataset.group;
         render();
         closeSidebar();
@@ -2051,7 +2067,24 @@ http://example.com/disc
         moveGroupOrder(elMv.dataset.group, 1);
       });
     });
+    el.querySelectorAll(".group-delete").forEach((elDel) => {
+      const run = (e) => { e.stopPropagation(); e.preventDefault(); deleteGroup(elDel.dataset.group); };
+      elDel.addEventListener("click", run);
+      elDel.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") run(e); });
+    });
     attachGroupDragHandlers(el);
+  }
+
+  function deleteGroup(groupName) {
+    const ids = new Set(channels.filter((c) => groupOf(c) === groupName).map((c) => c.id));
+    if (ids.size === 0) return;
+    if (!window.confirm(t("confirm.deleteGroup").replace("{group}", groupName).replace("{count}", ids.size))) return;
+    channels = channels.filter((c) => !ids.has(c.id));
+    selected = new Set(Array.from(selected).filter((id) => !ids.has(id)));
+    groupOrder = groupOrder.filter((g) => g !== groupName);
+    if (activeGroup === groupName) activeGroup = "__all__";
+    showToast(t("toast.removedGroup").replace("{group}", groupName).replace("{count}", ids.size));
+    render();
   }
 
   function attachGroupDragHandlers(container) {
