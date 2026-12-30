@@ -323,6 +323,8 @@
   .rows-wrap { padding-top: 4px; }
 
   .row { border-radius: 7px; border: 1px solid transparent; margin-bottom: 2px; padding: 2px 6px; transition: box-shadow 0.1s ease; }
+  .row:not(.expanded) { content-visibility: auto; contain-intrinsic-size: auto 40px; }
+
   .row.checked { background: var(--success-bg); border: 1px solid var(--success-border); }
   .row.dragging { opacity: 0.35; }
   .row.drag-over-top { box-shadow: inset 0 2px 0 0 var(--accent); }
@@ -2273,7 +2275,7 @@ http://example.com/disc
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
         </button>
       </div>
-      <div class="row-details">
+      ${isExpanded ? `<div class="row-details">
         <label class="detail-field">
           <span class="detail-label">group-title</span>
           <input class="detail-input mono row-group" data-id="${ch.id}" value="${escapeHtml(ch.attrs["group-title"] || "")}" />
@@ -2292,7 +2294,7 @@ http://example.com/disc
           <span class="detail-label">stream</span>
           <span class="url-text mono" title="${escapeHtml(ch.url)}">${escapeHtml(ch.url)}</span>
         </div>
-      </div>
+      </div>` : ""}
     </div>`;
   }
 
@@ -2300,6 +2302,18 @@ http://example.com/disc
 
   function getVisibleIds() {
     return Array.from(document.querySelectorAll(".row")).map((r) => r.dataset.id);
+  }
+
+  // selection only changes row highlighting + the toolbar, so update those in place
+  // instead of rebuilding the whole list (much faster on big playlists)
+  function refreshSelectionUI() {
+    renderToolbar(getFiltered());
+    document.querySelectorAll(".row").forEach((r) => {
+      const on = selected.has(r.dataset.id);
+      r.classList.toggle("checked", on);
+      const cb = r.querySelector(".row-check"); if (cb) cb.checked = on;
+      const d = r.querySelector(".tally-dot"); if (d) d.classList.toggle("on", on);
+    });
   }
 
   function applySelectionClick(id, event) {
@@ -2313,7 +2327,7 @@ http://example.com/disc
       if (from !== -1 && to !== -1) {
         const [start, end] = from <= to ? [from, to] : [to, from];
         for (let i = start; i <= end; i++) selected.add(ids[i]);
-        render();
+        refreshSelectionUI();
         return;
       }
     }
@@ -2321,7 +2335,7 @@ http://example.com/disc
     // plain click or ctrl/cmd click: toggle just this one
     selected.has(id) ? selected.delete(id) : selected.add(id);
     if (!shift) lastClickedId = id;
-    render();
+    refreshSelectionUI();
     void toggleOnly; // ctrl/cmd behaves the same as a plain toggle here
   }
 
@@ -2369,39 +2383,121 @@ http://example.com/disc
     document.querySelectorAll(".group-header").forEach((h) => h.classList.remove("drag-over"));
   }
 
-  function attachDragHandlers() {
-    document.querySelectorAll(".drag-handle").forEach((el) => {
-      el.addEventListener("dragstart", (e) => {
-        dragSourceId = el.dataset.id;
-        e.dataTransfer.effectAllowed = "move";
-        e.dataTransfer.setData("text/plain", el.dataset.id);
-        requestAnimationFrame(() => {
-          const row = document.querySelector(`.row[data-id="${dragSourceId}"]`);
-          if (row) row.classList.add("dragging");
-        });
-      });
-      el.addEventListener("dragend", () => {
-        clearDragVisuals();
-        dragSourceId = null;
-      });
+  // All row / header interactions use ONE delegated listener set on the container
+  // (installed once) instead of thousands of per-element listeners re-attached on
+  // every render — this is what keeps big playlists responsive.
+  let containerDelegationInstalled = false;
+  function attachDragHandlers() {}
+  function attachGroupHeaderHandlers() {}
+  function attachRowHandlers() {
+    if (containerDelegationInstalled) return;
+    containerDelegationInstalled = true;
+    const c = document.getElementById("groupsContainer");
+    const idOf = (el) => el.dataset.id;
+
+    c.addEventListener("click", (e) => {
+      const tg = e.target;
+      let el;
+      if ((el = tg.closest(".row-move-up"))) { moveChannelWithinGroup(idOf(el), -1); return; }
+      if ((el = tg.closest(".row-move-down"))) { moveChannelWithinGroup(idOf(el), 1); return; }
+      if ((el = tg.closest(".row-check"))) {
+        e.preventDefault(); e.stopPropagation();
+        applySelectionClick(idOf(el), e); return;
+      }
+      if ((el = tg.closest(".row-expand"))) {
+        const id = idOf(el);
+        expandedRows.has(id) ? expandedRows.delete(id) : expandedRows.add(id);
+        render(); return;
+      }
+      if ((el = tg.closest(".row-delete"))) {
+        const id = idOf(el);
+        channels = channels.filter((ch) => ch.id !== id);
+        selected.delete(id);
+        render(); return;
+      }
+      if ((el = tg.closest(".group-header"))) {
+        const g = el.dataset.group;
+        collapsed[g] = !collapsed[g];
+        render(); return;
+      }
+      if ((el = tg.closest(".row-main"))) {
+        // clicking the row itself selects it too, unless the click is on an
+        // input, button, or the drag handle (which handle themselves)
+        if (tg.closest("input, button, .drag-handle")) return;
+        applySelectionClick(el.closest(".row").dataset.id, e);
+      }
     });
 
-    document.querySelectorAll(".row").forEach((rowEl) => {
-      rowEl.addEventListener("dragover", (e) => {
-        if (!dragSourceId) return;
+    c.addEventListener("input", (e) => {
+      const el = e.target.closest(".row-name");
+      if (el) { const ch = findChannel(idOf(el)); if (ch) ch.name = el.value; }
+    });
+
+    c.addEventListener("change", (e) => {
+      const el = e.target;
+      if (!el.matches || !el.dataset) return;
+      const ch = el.dataset.id ? findChannel(el.dataset.id) : null;
+      if (!ch) return;
+      if (el.matches(".row-name")) { render(); }
+      else if (el.matches(".row-group")) { ch.attrs["group-title"] = el.value; render(); }
+      else if (el.matches(".row-tvgid")) { ch.attrs["tvg-id"] = el.value; render(); }
+      else if (el.matches(".row-epgpick")) {
+        const val = el.value;
+        const sep = val.lastIndexOf(" — ");
+        if (sep === -1) return;
+        const id = val.slice(sep + 3).trim();
+        if (!epgChannels.has(id)) return;
+        ch.attrs["tvg-id"] = id;
+        render();
+      }
+      else if (el.matches(".row-logo")) { ch.attrs["tvg-logo"] = el.value; }
+    });
+
+    // ---- drag & drop (rows + group headers as drop targets)
+    c.addEventListener("dragstart", (e) => {
+      const el = e.target.closest && e.target.closest(".drag-handle");
+      if (!el) return;
+      dragSourceId = el.dataset.id;
+      e.dataTransfer.effectAllowed = "move";
+      e.dataTransfer.setData("text/plain", el.dataset.id);
+      requestAnimationFrame(() => {
+        const row = document.querySelector(`.row[data-id="${dragSourceId}"]`);
+        if (row) row.classList.add("dragging");
+      });
+    });
+    c.addEventListener("dragend", (e) => {
+      if (!(e.target.closest && e.target.closest(".drag-handle"))) return;
+      clearDragVisuals();
+      dragSourceId = null;
+    });
+    c.addEventListener("dragover", (e) => {
+      if (!dragSourceId) return;
+      const rowEl = e.target.closest(".row");
+      if (rowEl) {
         e.preventDefault();
         e.dataTransfer.dropEffect = "move";
         const rect = rowEl.getBoundingClientRect();
         const isTop = e.clientY - rect.top < rect.height / 2;
         rowEl.classList.toggle("drag-over-top", isTop);
         rowEl.classList.toggle("drag-over-bottom", !isTop);
-      });
-      rowEl.addEventListener("dragleave", () => {
-        rowEl.classList.remove("drag-over-top", "drag-over-bottom");
-      });
-      rowEl.addEventListener("drop", (e) => {
-        e.preventDefault();
-        if (!dragSourceId) return;
+        return;
+      }
+      const headerEl = e.target.closest(".group-header");
+      if (headerEl) { e.preventDefault(); headerEl.classList.add("drag-over"); }
+    });
+    c.addEventListener("dragleave", (e) => {
+      const rowEl = e.target.closest && e.target.closest(".row");
+      if (rowEl) { rowEl.classList.remove("drag-over-top", "drag-over-bottom"); return; }
+      const headerEl = e.target.closest && e.target.closest(".group-header");
+      if (headerEl) headerEl.classList.remove("drag-over");
+    });
+    c.addEventListener("drop", (e) => {
+      const rowEl = e.target.closest(".row");
+      const headerEl = rowEl ? null : e.target.closest(".group-header");
+      if (!rowEl && !headerEl) return;
+      e.preventDefault();
+      if (!dragSourceId) return;
+      if (rowEl) {
         const targetId = rowEl.dataset.id;
         if (targetId === dragSourceId) { clearDragVisuals(); dragSourceId = null; return; }
         const rect = rowEl.getBoundingClientRect();
@@ -2415,98 +2511,13 @@ http://example.com/disc
         dragSourceId = null;
         render();
         showToast(t("toast.channelMoved"));
-      });
-    });
-
-    document.querySelectorAll(".group-header").forEach((headerEl) => {
-      headerEl.addEventListener("dragover", (e) => {
-        if (!dragSourceId) return;
-        e.preventDefault();
-        headerEl.classList.add("drag-over");
-      });
-      headerEl.addEventListener("dragleave", () => headerEl.classList.remove("drag-over"));
-      headerEl.addEventListener("drop", (e) => {
-        e.preventDefault();
-        if (!dragSourceId) return;
+      } else {
         const destGroup = headerEl.dataset.group;
         reorderChannel(dragSourceId, { targetGroup: destGroup });
         dragSourceId = null;
         render();
         showToast(t("toast.channelMovedToGroup").replace("{group}", destGroup));
-      });
-    });
-  }
-
-  function attachRowHandlers() {
-    document.querySelectorAll(".row-move-up").forEach((el) => {
-      el.addEventListener("click", () => moveChannelWithinGroup(el.dataset.id, -1));
-    });
-    document.querySelectorAll(".row-move-down").forEach((el) => {
-      el.addEventListener("click", () => moveChannelWithinGroup(el.dataset.id, 1));
-    });
-    document.querySelectorAll(".row-check").forEach((el) => {
-      el.addEventListener("click", (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        applySelectionClick(el.dataset.id, e);
-      });
-    });
-    document.querySelectorAll(".row-main").forEach((el) => {
-      el.addEventListener("click", (e) => {
-        // clicking the row itself selects it too, unless the click is on an
-        // input, button, or the drag handle (which handle themselves)
-        if (e.target.closest("input, button, .drag-handle")) return;
-        applySelectionClick(el.closest(".row").dataset.id, e);
-      });
-    });
-    document.querySelectorAll(".row-name").forEach((el) => {
-      el.addEventListener("input", () => { findChannel(el.dataset.id).name = el.value; });
-      el.addEventListener("change", () => render());
-    });
-    document.querySelectorAll(".row-group").forEach((el) => {
-      el.addEventListener("change", () => { findChannel(el.dataset.id).attrs["group-title"] = el.value; render(); });
-    });
-    document.querySelectorAll(".row-tvgid").forEach((el) => {
-      el.addEventListener("change", () => { findChannel(el.dataset.id).attrs["tvg-id"] = el.value; render(); });
-    });
-    document.querySelectorAll(".row-epgpick").forEach((el) => {
-      el.addEventListener("change", () => {
-        const val = el.value;
-        const sep = val.lastIndexOf(" — ");
-        if (sep === -1) return;
-        const id = val.slice(sep + 3).trim();
-        if (!epgChannels.has(id)) return;
-        findChannel(el.dataset.id).attrs["tvg-id"] = id;
-        render();
-      });
-    });
-    document.querySelectorAll(".row-logo").forEach((el) => {
-      el.addEventListener("change", () => { findChannel(el.dataset.id).attrs["tvg-logo"] = el.value; });
-    });
-    document.querySelectorAll(".row-expand").forEach((el) => {
-      el.addEventListener("click", () => {
-        const id = el.dataset.id;
-        expandedRows.has(id) ? expandedRows.delete(id) : expandedRows.add(id);
-        render();
-      });
-    });
-    document.querySelectorAll(".row-delete").forEach((el) => {
-      el.addEventListener("click", () => {
-        const id = el.dataset.id;
-        channels = channels.filter((c) => c.id !== id);
-        selected.delete(id);
-        render();
-      });
-    });
-  }
-
-  function attachGroupHeaderHandlers() {
-    document.querySelectorAll(".group-header").forEach((el) => {
-      el.addEventListener("click", () => {
-        const g = el.dataset.group;
-        collapsed[g] = !collapsed[g];
-        render();
-      });
+      }
     });
   }
 
@@ -3507,9 +3518,9 @@ http://example.com/disc
   document.getElementById("btnClean").addEventListener("click", applyCleanupPass);
   document.getElementById("btnSelectAll").addEventListener("click", () => {
     selected = new Set(getFiltered().map((c) => c.id));
-    render();
+    refreshSelectionUI();
   });
-  document.getElementById("btnClearSel").addEventListener("click", () => { selected = new Set(); render(); });
+  document.getElementById("btnClearSel").addEventListener("click", () => { selected = new Set(); refreshSelectionUI(); });
   document.getElementById("btnDeleteSel").addEventListener("click", deleteSelected);
   document.getElementById("btnReplace").addEventListener("click", applyBulkFindReplace);
   document.getElementById("btnAssignGroup").addEventListener("click", applyBulkGroup);
