@@ -7,7 +7,7 @@ All notable changes to this project are documented in this file.
 ## 2026-12-29
 
 ### Added
-- Delete button on each group in the sidebar: removes the whole group and its channels in one click (with a confirmation). Shows on hover on desktop, always visible on mobile.
+- Delete button on each group in the sidebar: removes the whole group and its channels in one click (with a confirmation). Always visible (subtle, brighter on hover).
 
 ## 2026-09-28
 

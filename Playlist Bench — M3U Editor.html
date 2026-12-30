@@ -291,7 +291,7 @@
   .group-move-up[data-disabled], .group-move-down[data-disabled] { opacity: 0.3; }
   .group-delete {
     display: flex; align-items: center; justify-content: center; flex-shrink: 0;
-    width: 20px; height: 20px; border-radius: 4px; color: var(--danger-icon); opacity: 0; cursor: pointer;
+    width: 20px; height: 20px; border-radius: 4px; color: var(--danger-icon); opacity: 0.55; cursor: pointer;
     transition: opacity 0.1s ease;
   }
   .group-row:hover .group-delete, .group-delete:focus-visible { opacity: 1; }
@@ -396,7 +396,6 @@
     .sidebar-backdrop.show { display: block; }
     .group-drag-handle { display: none; }
     .group-move-buttons { display: flex; }
-    .group-delete { opacity: 1; }
 
     .toolbar { padding: 8px 10px; gap: 6px; }
     .search-box { width: 100%; order: 1; }
