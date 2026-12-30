@@ -9,6 +9,10 @@ All notable changes to this project are documented in this file.
 ### Added
 - Delete button on each group in the sidebar: removes the whole group and its channels in one click (with a confirmation). Always visible (subtle, brighter on hover).
 
+### Fixed
+- Large playlists no longer freeze the page: every redraw used to scan all channels once per row (quadratic). Loading a 40,000-channel list dropped from ~50s to ~9s in testing, and a 10,000-channel list redraws in ~2s.
+- Group delete uses an in-page confirmation instead of the browser's native one, which browsers can silently block after the first use.
+
 ## 2026-09-28
 
 ### Added

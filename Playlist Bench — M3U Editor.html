@@ -716,6 +716,7 @@ http://example.com/disc
       "toast.noSchemeChangeNeeded": "No stream URLs needed changing",
       "toast.removedChannels": "Removed {count} channel(s)",
       "group.delete": "Delete group",
+      "confirm.cancel": "Cancel",
       "confirm.deleteGroup": "Delete the group \"{group}\" and its {count} channel(s)? This cannot be undone.",
       "toast.removedGroup": "Deleted group \"{group}\" ({count} channel(s))",
       "toast.appliedLogos": "Applied logos to {count} channel(s)",
@@ -919,6 +920,7 @@ http://example.com/disc
       "toast.noSchemeChangeNeeded": "Nenhum URL de stream precisava de alteração",
       "toast.removedChannels": "{count} canal(is) removido(s)",
       "group.delete": "Eliminar grupo",
+      "confirm.cancel": "Cancelar",
       "confirm.deleteGroup": "Eliminar o grupo \"{group}\" e os seus {count} canal(is)? Esta ação não pode ser anulada.",
       "toast.removedGroup": "Grupo \"{group}\" eliminado ({count} canal(is))",
       "toast.appliedLogos": "Logótipos aplicados a {count} canal(is)",
@@ -2077,13 +2079,44 @@ http://example.com/disc
   function deleteGroup(groupName) {
     const ids = new Set(channels.filter((c) => groupOf(c) === groupName).map((c) => c.id));
     if (ids.size === 0) return;
-    if (!window.confirm(t("confirm.deleteGroup").replace("{group}", groupName).replace("{count}", ids.size))) return;
-    channels = channels.filter((c) => !ids.has(c.id));
-    selected = new Set(Array.from(selected).filter((id) => !ids.has(id)));
-    groupOrder = groupOrder.filter((g) => g !== groupName);
-    if (activeGroup === groupName) activeGroup = "__all__";
-    showToast(t("toast.removedGroup").replace("{group}", groupName).replace("{count}", ids.size));
-    render();
+    askConfirm(t("confirm.deleteGroup").replace("{group}", groupName).replace("{count}", ids.size), t("btn.delete"), () => {
+      channels = channels.filter((c) => !ids.has(c.id));
+      selected = new Set(Array.from(selected).filter((id) => !ids.has(id)));
+      groupOrder = groupOrder.filter((g) => g !== groupName);
+      if (activeGroup === groupName) activeGroup = "__all__";
+      showToast(t("toast.removedGroup").replace("{group}", groupName).replace("{count}", ids.size));
+      render();
+    });
+  }
+
+  // in-page confirmation dialog (native confirm() can be silently blocked by the
+  // browser's "prevent this page from creating additional dialogs" option)
+  function askConfirm(message, confirmLabel, onYes) {
+    const old = document.getElementById("confirmOverlay");
+    if (old) old.remove();
+    const ov = document.createElement("div");
+    ov.className = "modal-overlay";
+    ov.id = "confirmOverlay";
+    ov.style.cssText = "z-index:200; padding:24px; align-items:center;";
+    ov.innerHTML = `
+      <div class="modal-box" style="width:400px; height:auto; max-height:90vh; border-radius:12px;">
+        <div class="modal-body" style="font-size:13px; color:var(--text-1); line-height:1.55;">${escapeHtml(message)}</div>
+        <div class="modal-footer">
+          <button class="btn-ghost" id="confirmNo">${escapeHtml(t("confirm.cancel"))}</button>
+          <button class="btn-danger-small" id="confirmYes" style="padding:8px 14px; font-size:12.5px;">${escapeHtml(confirmLabel)}</button>
+        </div>
+      </div>`;
+    document.body.appendChild(ov);
+    const close = () => { ov.remove(); document.removeEventListener("keydown", onKey, true); };
+    const onKey = (e) => {
+      if (e.key === "Escape") { e.stopPropagation(); close(); }
+      else if (e.key === "Enter") { e.preventDefault(); close(); onYes(); }
+    };
+    document.addEventListener("keydown", onKey, true);
+    ov.addEventListener("click", (e) => { if (e.target === ov) close(); });
+    ov.querySelector("#confirmNo").addEventListener("click", close);
+    ov.querySelector("#confirmYes").addEventListener("click", () => { close(); onYes(); });
+    ov.querySelector("#confirmNo").focus();
   }
 
   function attachGroupDragHandlers(container) {
@@ -2139,6 +2172,7 @@ http://example.com/disc
     document.getElementById("btnDeleteSel").style.display = selected.size > 0 ? "flex" : "none";
   }
 
+  let rowEdge = new Map();
   function renderChannels(filtered) {
     const container = document.getElementById("groupsContainer");
     const empty = document.getElementById("emptyState");
@@ -2150,6 +2184,20 @@ http://example.com/disc
       return;
     }
     empty.style.display = "none";
+
+    // first/last position of every channel within its group, computed once per render
+    // (doing this per row was O(n^2) and froze the page on large playlists)
+    const posCount = new Map();
+    rowEdge = new Map();
+    for (const c of channels) {
+      const g = groupOf(c);
+      const n = posCount.get(g) || 0;
+      posCount.set(g, n + 1);
+      rowEdge.set(c.id, { first: n === 0, g });
+    }
+    const lastIdx = new Map();
+    for (const c of channels) lastIdx.set(groupOf(c), c.id);
+    for (const [id, info] of rowEdge) info.last = lastIdx.get(info.g) === id;
 
     const html = byGroup.map(([g, chans]) => {
       const isCollapsed = !!collapsed[g];
@@ -2198,10 +2246,9 @@ http://example.com/disc
         </label>`
       : "";
 
-    const groupMembers = channels.filter((c) => groupOf(c) === groupOf(ch));
-    const posInGroup = groupMembers.findIndex((c) => c.id === ch.id);
-    const isFirstInGroup = posInGroup <= 0;
-    const isLastInGroup = posInGroup >= groupMembers.length - 1;
+    const edge = rowEdge.get(ch.id) || { first: true, last: true };
+    const isFirstInGroup = edge.first;
+    const isLastInGroup = edge.last;
 
     return `<div class="row ${isChecked?"checked":""} ${isExpanded?"expanded":""}" data-id="${ch.id}">
       <div class="row-main">
